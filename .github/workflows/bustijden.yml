@@ -1,1 +1,48 @@
+name: Bustijden bijwerken
 
+on:
+  schedule:
+    - cron: "17 2 * * 1,4"      # elke maandag en donderdag, 's nachts
+  workflow_dispatch:            # geeft de knop "Run workflow"
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: bustijden
+  cancel-in-progress: false
+
+jobs:
+  maken:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Dienstregeling ophalen en website maken
+        run: python3 maak_site.py
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - name: Datum opslaan, zodat GitHub het schema niet uitzet
+        run: |
+          date -u +"%Y-%m-%d %H:%M UTC" > laatste_update.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add laatste_update.txt
+          git commit -m "Bustijden bijgewerkt"
+          git pull --rebase
+          git push
+
+  publiceren:
+    needs: maken
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.website.outputs.page_url }}
+    steps:
+      - id: website
+        uses: actions/deploy-pages@v5

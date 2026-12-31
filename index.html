@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bustijden</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html { font-size: 137.5%; }          /* 22 pixels: grote letters voor de hele website */
+  body { margin: 0; background: #fff; color: #14213d; line-height: 1.4;
+    font-family: "Atkinson Hyperlegible", Verdana, sans-serif; }
+  main { max-width: 34rem; margin: auto; padding: 1rem 1rem 3rem; }
+  h1 { font-size: 1.6rem; line-height: 1.15; margin: .8rem 0; overflow-wrap: anywhere; }
+  h2 { font-size: 1.2rem; margin: 2rem 0 .6rem; }
+  p { margin: .6rem 0; }
+  a { color: #14468f; }
+  .knop, button { display: inline-block; font: inherit; font-weight: 700; text-decoration: none;
+    min-height: 2.9rem; padding: .7rem 1.1rem; border-radius: .5rem; cursor: pointer;
+    background: #14468f; color: #fff; border: 3px solid #14468f; }
+  .licht { background: #fff; color: #14468f; }
+  .breed { width: 100%; text-align: center; }
+  :focus-visible { outline: 4px solid #e07a00; outline-offset: 3px; }
+  input, select { font: inherit; width: 100%; min-height: 2.9rem; padding: .5rem .7rem;
+    border: 3px solid #14213d; border-radius: .5rem; background: #fff; color: inherit; }
+  label { display: block; font-weight: 700; margin: 1rem 0 .3rem; }
+  form .breed { margin-top: .8rem; }
+  .melding { background: #fff1c2; padding: .8rem 1rem; border-radius: .5rem; }
+  .keuze { display: block; padding: .9rem 1rem; margin: .7rem 0; border: 3px solid #14468f;
+    border-radius: .5rem; text-decoration: none; color: inherit; }
+  .keuze b { display: block; color: #14468f; font-size: 1.15rem; line-height: 1.2; overflow-wrap: anywhere; }
+  .keuze span { display: block; margin-top: .3rem; }
+  .volgende { background: #ffd23f; border-radius: .6rem; padding: 1rem 1.1rem; }
+  .volgende h2 { margin: 0; }
+  .volgende .tijd { font-size: 3.6rem; font-weight: 700; line-height: 1.05; }
+  .volgende .wacht { font-size: 1.4rem; font-weight: 700; }
+  .lijn { display: inline-block; min-width: 2.4rem; padding: 0 .45rem; text-align: center;
+    background: #14213d; color: #fff; border-radius: .3rem; font-weight: 700; }
+  h3 { font-size: 1rem; margin: 1.3rem 0 0; padding-bottom: .2rem; border-bottom: 3px solid #14213d; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li.rit { display: grid; grid-template-columns: 3.4rem auto 1fr; gap: .6rem; align-items: baseline;
+    padding: .55rem .4rem; border-bottom: 1px solid #b8bfcc; }
+  li.rit b { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+  li.nu { background: #ffd23f; border: 3px solid #14213d; border-radius: .4rem; }
+  li.nu em { display: block; font-style: normal; font-weight: 700; }
+  details { margin-top: 1rem; }
+  summary { cursor: pointer; font-weight: 700; color: #14468f; padding: .7rem 0; }
+  .klein { font-size: .9rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="pagina"><h1>Bustijden</h1><p>Even laden...</p></main>
+<noscript>Zet JavaScript aan om de bustijden te zien.</noscript>
+<script>
+const MAX = 12, SLEUTEL = "bustijden-haltes";
+const DAGEN = ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"];
+const MAANDEN = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus",
+                 "september", "oktober", "november", "december"];
+const $ = id => document.getElementById(id);
+const pagina = $("pagina"), vraag = new URLSearchParams(location.search);
+const esc = t => String(t).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const plat = t => t.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "")
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const klok = m => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+
+/* ---------- Tijd, altijd in Nederland ---------- */
+function nu() {
+  const d = {};
+  for (const p of new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Amsterdam", year: "numeric",
+    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date())) d[p.type] = p.value;
+  return { dag: d.year + "-" + d.month + "-" + d.day, min: +d.hour * 60 + +d.minute };
+}
+function plusDagen(dag, n) {
+  const d = new Date(dag + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function dagTekst(dag) {
+  const d = new Date(dag + "T12:00:00Z");
+  return DAGEN[d.getUTCDay()] + " " + d.getUTCDate() + " " + MAANDEN[d.getUTCMonth()];
+}
+
+/* ---------- Gegevens ---------- */
+async function haal(naam) {
+  const r = await fetch("data/" + encodeURIComponent(naam) + ".json", { cache: "no-cache" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+function rittenOp(halte, dag, lijn, richting) {
+  const rooster = halte.roosters[halte.dagen[dag]] || [], uit = [];
+  for (let i = 0; i < rooster.length; i += 2) {
+    const [l, r, perron] = halte.soorten[rooster[i + 1]];
+    if (!lijn || (l === lijn && r === richting))
+      uit.push({ min: rooster[i], tijd: klok(rooster[i]), lijn: l, richting: r, perron });
+  }
+  return uit;
+}
+const kent = (halte, lijn, richting) => halte.soorten.some(s => s[0] === lijn && s[1] === richting);
+
+/* ---------- Mijn haltes: [code, lijn, richting], bewaard op dit apparaat ---------- */
+function uitLink() {
+  return vraag.getAll("mijn").map(t => t.split("~")).filter(f => f[0])
+    .map(f => [f[0], f[1] || "", f[2] || ""]).slice(0, MAX);
+}
+function favorieten() {
+  try {
+    const lijst = JSON.parse(localStorage.getItem(SLEUTEL));
+    if (Array.isArray(lijst)) return lijst.filter(f => Array.isArray(f) && f.length === 3).slice(0, MAX);
+  } catch {}
+  return uitLink();
+}
+function bewaar(lijst) {
+  try { localStorage.setItem(SLEUTEL, JSON.stringify(lijst)); return true; } catch { return false; }
+}
+const zelfde = (a, b) => a.every((x, i) => x === b[i]);
+function link(delen) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(delen)) if (v) p.set(k, v);
+  const t = p.toString();
+  return t ? "?" + t : "./";
+}
+const halteLink = (code, lijn, richting, dag) =>
+  link({ halte: code, bus: lijn ? lijn + "|" + richting : "", dag });
+const perron = r => r.perron ? " (perron " + esc(r.perron) + ")" : "";
+
+function wachtTekst(m) {
+  if (m <= 0) return "Vertrekt nu";
+  if (m < 60) return "Over " + m + (m === 1 ? " minuut" : " minuten");
+  return "Over " + Math.floor(m / 60) + " uur en " + (m % 60) + " min";
+}
+
+/* ---------- Startpagina ---------- */
+async function start(index) {
+  let wijzig = false;
+  if (vraag.has("mijn")) {                  // persoonlijke link: neem de lijst over
+    let leeg = true;
+    try { leeg = localStorage.getItem(SLEUTEL) === null; } catch {}
+    if (leeg) bewaar(uitLink());
+  }
+  pagina.innerHTML = `<h1>Bustijden</h1>
+    <section id="mijn"></section>
+    <h2>Zoek een halte</h2>
+    <form id="zoekform">
+      <label for="zoek">Naam van de halte</label>
+      <input id="zoek" autocomplete="off">
+      <button class="breed">Zoeken</button>
+    </form>
+    <div id="gevonden" aria-live="polite"></div>
+    <section id="delen"></section>`;
+
+  const geladen = {};
+  async function toonMijn() {
+    const lijst = favorieten(), t = nu();
+    for (const [code] of lijst)
+      if (!(code in geladen)) geladen[code] = await haal(code).catch(() => undefined);
+    $("mijn").innerHTML = !lijst.length ? "" : "<h2>Mijn haltes</h2>" + lijst.map(([code, l, r], i) => {
+      const h = geladen[code];
+      let regel = "Deze halte is niet gevonden", naam = code;
+      if (h === undefined) regel = "Tijden konden niet worden geladen";
+      if (h) {
+        naam = h.naam;
+        if (l && !kent(h, l, r)) regel = "Deze lijn rijdt hier niet meer. Tik voor alle bussen.";
+        else {
+          const e = rittenOp(h, t.dag, l, r).find(x => x.min >= t.min);
+          regel = e ? `Volgende bus: <strong>${e.tijd}</strong>${l ? "" : ", lijn " + esc(e.lijn)}`
+                    : "Vandaag geen bus meer";
+        }
+      }
+      return `<a class="keuze" href="${esc(halteLink(code, l, r))}"><b>${esc(naam)}</b>
+        ${l ? `<span>Lijn ${esc(l)} naar ${esc(r)}</span>` : ""}<span>${regel}</span></a>
+        ${wijzig ? `<button class="licht" data-weg="${i}" aria-label="Haal ${esc(naam)} uit mijn haltes">Weghalen</button>` : ""}`;
+    }).join("") + `<p><button class="licht" id="wijzig">${wijzig ? "Klaar" : "Een halte weghalen"}</button></p>`;
+    if (lijst.length) $("wijzig").onclick = () => { wijzig = !wijzig; toonMijn(); };
+    document.querySelectorAll("[data-weg]").forEach(k => k.onclick = () => {
+      const nieuw = favorieten(); nieuw.splice(+k.dataset.weg, 1); bewaar(nieuw);
+      if (!nieuw.length) wijzig = false;
+      toonMijn();
+    });
+    toonDelen(lijst);
+  }
+
+  function toonDelen(lijst) {
+    if (!lijst.length) { $("delen").innerHTML = ""; return; }
+    const p = new URLSearchParams();
+    for (const f of lijst) p.append("mijn", f[1] ? f.join("~") : f[0]);
+    const adres = location.origin + location.pathname + "?" + p;
+    $("delen").innerHTML = `<details><summary>Mijn haltes op een ander apparaat</summary>
+      <p>Open deze link op de andere telefoon of computer. Bewaar hem daar als startpagina of favoriet.</p>
+      <label for="adres">Persoonlijke link</label>
+      <input id="adres" readonly value="${esc(adres)}">
+      <button class="breed" id="kopieer">Kopieer de link</button></details>`;
+    $("kopieer").onclick = async () => {
+      $("adres").select();
+      try { await navigator.clipboard.writeText(adres); $("kopieer").textContent = "Gekopieerd"; }
+      catch { $("kopieer").textContent = "Kopieer de link hierboven zelf"; }
+    };
+  }
+
+  $("zoekform").onsubmit = e => {
+    e.preventDefault();
+    const woorden = plat($("zoek").value).split(" ").filter(Boolean);
+    if (!woorden.length) { $("gevonden").innerHTML = ""; return; }
+    const uit = index.haltes.filter(h => woorden.every(w => h[2].includes(w)));
+    $("gevonden").innerHTML = uit.length
+      ? "<h2>Gevonden haltes</h2>" + uit.slice(0, 40).map(h =>
+          `<a class="keuze" href="${esc(halteLink(h[0]))}"><b>${esc(h[1])}</b></a>`).join("") +
+        (uit.length > 40 ? "<p>Er zijn nog meer haltes. Typ er de plaats bij, bijvoorbeeld: Schiedam Centrum.</p>" : "")
+      : `<p class="melding">Geen halte gevonden met "${esc($("zoek").value)}". Typ een kleiner stukje van de naam.</p>`;
+    history.replaceState({ zoek: $("zoek").value }, "");
+  };
+  if (history.state && history.state.zoek) {   // terug vanaf een halte: zoekresultaat blijft staan
+    $("zoek").value = history.state.zoek;
+    $("zoekform").requestSubmit();
+  }
+  await toonMijn();
+  let laatst = nu().min;
+  const ververs = () => { const m = nu().min; if (m !== laatst) { laatst = m; if (!wijzig) werkTijdenBij(); } };
+  function werkTijdenBij() {                   // laat het deel-blok en het zoekvak met rust
+    const open = document.querySelector("#delen details")?.open;
+    toonMijn().then(() => { const d = document.querySelector("#delen details"); if (d && open) d.open = true; });
+  }
+  setInterval(ververs, 5000);
+  document.addEventListener("visibilitychange", ververs);
+}
+
+/* ---------- Pagina van een halte ---------- */
+async function toonHalte(code, index) {
+  const halte = await haal(code);
+  if (!halte) {
+    pagina.innerHTML = `<h1>Deze halte is niet gevonden</h1><p>Zoek de halte opnieuw.</p>
+      <a class="knop" href="./">Terug naar mijn haltes</a>`;
+    return;
+  }
+  document.title = halte.naam;
+  let [lijn, richting = ""] = (vraag.get("bus") || "").split("|"), gewijzigd = false;
+  if (lijn && !kent(halte, lijn, richting)) { lijn = richting = ""; gewijzigd = true; }
+  const vandaag = nu().dag;
+  const keuzedagen = [0, 1, 2, 3, 4, 5, 6].map(i => plusDagen(vandaag, i)).filter(d => d <= index.tot);
+  const dag = keuzedagen.includes(vraag.get("dag")) ? vraag.get("dag") : vandaag;
+  const isVandaag = dag === vandaag;
+  const ritten = rittenOp(halte, dag, lijn, richting);
+  const soorten = [...new Map(rittenOp(halte, dag).map(r => [r.lijn + "|" + r.richting, r])).entries()]
+    .sort((a, b) => a[0].localeCompare(b[0], "nl", { numeric: true }));
+  if (lijn && !soorten.some(s => s[0] === lijn + "|" + richting))
+    soorten.unshift([lijn + "|" + richting, { lijn, richting }]);
+
+  pagina.innerHTML = `<a class="knop licht" href="./">Terug naar mijn haltes</a>
+    <h1>${esc(halte.naam)}</h1>
+    ${gewijzigd ? `<p class="melding">De gekozen lijn rijdt hier niet meer. Je ziet nu alle bussen.</p>` : ""}
+    ${lijn ? `<p>Alleen lijn ${esc(lijn)} naar ${esc(richting)}.
+      <a href="${esc(halteLink(code, "", "", isVandaag ? "" : dag))}">Toon alle bussen</a></p>` : ""}
+    <div id="paneel"></div>
+    <p id="ster"></p>
+    <h2>Alle bussen op ${dagTekst(dag)}</h2>
+    <div id="lijst"></div>
+    <h2>Andere dag of andere bus</h2>
+    <form id="keuze">
+      <label for="dag">Welke dag?</label>
+      <select id="dag">${keuzedagen.map((d, i) => `<option value="${d}"${d === dag ? " selected" : ""}>${
+        ["Vandaag, ", "Morgen, "][i] || ""}${dagTekst(d)}</option>`).join("")}</select>
+      <label for="bus">Welke bus?</label>
+      <select id="bus"><option value="">Alle bussen</option>${soorten.map(([s, r]) =>
+        `<option value="${esc(s)}"${s === lijn + "|" + richting ? " selected" : ""}>Lijn ${esc(r.lijn)} naar ${esc(r.richting)}</option>`).join("")}</select>
+      <button class="breed">Toon tijden</button>
+    </form>
+    <p class="klein">Dit zijn de geplande tijden, bijgewerkt op ${dagTekst(index.gemaakt)}. Een bus kan later komen
+      of uitvallen. Kijk voor vertraging op <a href="https://9292.nl">9292.nl</a>.</p>`;
+
+  $("keuze").onsubmit = e => {
+    e.preventDefault();
+    const d = $("dag").value;
+    location.href = link({ halte: code, bus: $("bus").value, dag: d === vandaag ? "" : d });
+  };
+
+  const ik = [code, lijn, richting];
+  function toonSter() {
+    const lijst = favorieten(), erin = lijst.some(f => zelfde(f, ik));
+    if (!erin && lijst.length >= MAX) { $("ster").textContent = "Je lijst is vol. Haal eerst een halte weg."; return; }
+    $("ster").innerHTML = `<button class="breed${erin ? " licht" : ""}">${erin ? "Haal uit mijn haltes" : "Zet in mijn haltes"}</button>`;
+    $("ster").firstChild.onclick = () => {
+      if (bewaar(erin ? lijst.filter(f => !zelfde(f, ik)) : [...lijst, ik])) toonSter();
+      else $("ster").textContent = "Opslaan lukt niet in dit venster. Gebruik geen privévenster.";
+    };
+  }
+  toonSter();
+
+  let vorige = -1, volgende = null;
+  function lijstHtml(rs) {
+    let uur = -1, uit = "";
+    for (const r of rs) {
+      const u = Math.floor(r.min / 60);
+      if (u !== uur) { uit += (uur < 0 ? "" : "</ul>") + `<h3>${u} uur</h3><ul>`; uur = u; }
+      const is = r === volgende;
+      uit += `<li class="rit${is ? " nu" : ""}"${is ? ' id="nu" aria-current="true"' : ""}><b>${r.tijd}</b>
+        <span class="lijn">${esc(r.lijn)}</span><span>${is ? "<em>Volgende bus</em>" : ""}${esc(r.richting)}${perron(r)}</span></li>`;
+    }
+    return uit && uit + "</ul>";
+  }
+  function bijwerken() {
+    const t = nu();
+    if (t.dag !== vandaag) { location.reload(); return; }     // nieuwe dag: haal alles opnieuw op
+    if (t.min === vorige) return;
+    vorige = t.min;
+    const klaar = isVandaag ? ritten.filter(r => r.min < t.min) : [], straks = ritten.slice(klaar.length);
+    const nieuw = isVandaag ? straks[0] || null : null;
+    if (nieuw && nieuw === volgende) { $("wacht").textContent = wachtTekst(nieuw.min - t.min); return; }
+    volgende = nieuw;
+    if (volgende) {
+      const daarna = straks.slice(1, 3).map(r => r.tijd + " lijn " + esc(r.lijn)).join(" en ");
+      $("paneel").innerHTML = `<section class="volgende"><h2>Volgende bus</h2>
+        <div class="tijd">${volgende.tijd}</div><div class="wacht" id="wacht">${wachtTekst(volgende.min - t.min)}</div>
+        <p><span class="lijn">${esc(volgende.lijn)}</span> naar ${esc(volgende.richting)}${perron(volgende)}</p>
+        ${daarna ? `<p>Daarna: ${daarna}</p>` : ""}</section>`;
+    } else if (isVandaag) {
+      const m = rittenOp(halte, plusDagen(vandaag, 1), lijn, richting)[0];
+      $("paneel").innerHTML = `<p class="melding">Vandaag rijdt hier geen bus meer.${m ?
+        ` De eerste bus morgen is om <strong>${m.tijd}</strong>: lijn ${esc(m.lijn)} naar ${esc(m.richting)}.` : ""}</p>`;
+    } else if (!straks.length) $("paneel").innerHTML = `<p class="melding">Op deze dag rijden hier geen bussen.</p>`;
+    const open = $("lijst").querySelector("details")?.open;
+    $("lijst").innerHTML = (klaar.length ? `<details${open ? " open" : ""}><summary>${klaar.length === 1 ? "Toon de eerdere bus" :
+      "Toon de " + klaar.length + " eerdere bussen"} van vandaag</summary>${lijstHtml(klaar)}</details>` : "") + lijstHtml(straks);
+  }
+  bijwerken();
+  setInterval(bijwerken, 5000);
+  document.addEventListener("visibilitychange", bijwerken);
+}
+
+/* ---------- Begin ---------- */
+(async () => {
+  try {
+    const index = await haal("haltes");
+    if (!index) throw new Error("haltes.json ontbreekt");
+    if (index.tot < nu().dag) {
+      pagina.innerHTML = `<h1>Bustijden</h1><p class="melding">De bustijden zijn verouderd.
+        Vraag degene die deze website beheert om ze bij te werken.</p>`;
+    } else if (vraag.get("halte")) await toonHalte(vraag.get("halte"), index);
+    else await start(index);
+  } catch (fout) {
+    console.error(fout);
+    pagina.innerHTML = `<h1>Bustijden</h1><p class="melding">De bustijden konden niet worden geladen.
+      Controleer of je internet hebt.</p><button onclick="location.reload()">Probeer opnieuw</button>`;
+  }
+})();
+</script>
+</body>
+</html>
